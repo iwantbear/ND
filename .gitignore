@@ -1,6 +1,4 @@
-Dataset/
-Dataset/AASIST.conf
-Dataset/AASIST.pth
+dataset/
 nohup.out
 exp_result
 environment.yml
