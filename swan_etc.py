@@ -9,16 +9,6 @@ class WNN(nn.Module):
         self.register_buffer("high_pass", hp.view(1, 1, 2).repeat(in_channels, 1, 1))
         self.in_channels = in_channels
 
-        self.high1_proj = nn.Conv1d(
-            in_channels,
-            in_channels,
-            kernel_size=3,
-            stride=2,
-            padding=1,
-            groups=in_channels,
-            bias=False
-        )
-
         self.encoder = nn.Sequential(
             nn.Conv1d(15, 32, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm1d(32),
