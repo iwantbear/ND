@@ -1,6 +1,7 @@
 # Source: https://github.com/asvspoof-challenge/asvspoof5/tree/main/Baseline-AASIST
 # Original file: main.py, util.py, calculate_metrics.py, calculate_modules.py
 # Note: This file is adapted from the original repository
+# Note: Train, Evaluation for "Spoofing Speech Detection by Modeling Local Spectro-Temporal and Long-term Dependency"'s Model
 #-----------------------------------------------------------------------------------------------
 # import
 import argparse
@@ -16,6 +17,7 @@ from typing import Dict, List, Union
 import torch
 import torchaudio
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from torchcontrib.optim import SWA
@@ -67,7 +69,7 @@ def main(args: argparse.Namespace) -> None:
     
     # define model related paths   
     selected_manipulation_key, selected_transform = augmentation(config)
-    model_tag = "WavLM(ORIG)_{}_96000".format(selected_manipulation_key)
+    model_tag = "Dual-Branch_{}".format(selected_manipulation_key)
     if args.comment:
         model_tag = model_tag + "_{}".format(args.comment)
     model_tag = output_dir / model_tag
@@ -110,7 +112,7 @@ def main(args: argparse.Namespace) -> None:
 
     # get optimizer and scheduler
     optim_config["steps_per_epoch"] = len(trn_loader)
-    optimizer, scheduler = create_optimizer(model.backbone.parameters(), optim_config)
+    optimizer, scheduler = create_optimizer(model.parameters(), optim_config)
     optimizer_swa = SWA(optimizer)
 
     best_dev_eer = 100.
@@ -164,16 +166,28 @@ class CombinedModel(nn.Module):
     def __init__(self, device):
         super().__init__()
         self.wavlm_model = WavLMModel.from_pretrained("microsoft/wavlm-large").to(device)
+
+        # Layer Weighted Sum (same as AST4F)
+        num_layers = 25  # 1 CNN output + 24 Transformer layers
+        self.layer_weights = nn.Parameter(torch.ones(num_layers) / num_layers)
+
         self.backbone = Model().to(device)
-        
+
         for param in self.wavlm_model.parameters():
             param.requires_grad = False
 
     def forward(self, audio_input):
-        outputs = self.wavlm_model(audio_input)
-        wavlm_features = outputs.last_hidden_state
+        wavlm_out = self.wavlm_model(audio_input, output_hidden_states=True)
+        hidden_states = wavlm_out.hidden_states  # tuple of 25 x (B, T, 1024)
+
+        # Learnable weighted sum
+        stacked = torch.stack(hidden_states, dim=0)  # (25, B, T, 1024)
+        weights = F.softmax(self.layer_weights, dim=0).to(stacked.device)  # (25,)
+        wavlm_features = torch.sum(stacked * weights.view(-1, 1, 1, 1), dim=0)  # (B, T, 1024)
+
         out_stjgat, out_bldl = self.backbone(wavlm_features)
         return out_stjgat, out_bldl
+
 
 def get_model(device):
     model = CombinedModel(device)
@@ -197,7 +211,7 @@ def get_loader(
                       "ASVspoof5.dev.track_1.tsv")
     eval_trial_path = (database_path / 
                        "ASVspoof5.eval.track_1.tsv")
-    cut = 96000
+    cut = 64600
     #---------------------------------------------------------------------------------------------------------------------------
     # train
     d_label_trn, file_train = genSpoof_list(dir_meta=trn_list_path,
@@ -362,7 +376,7 @@ def produce_evaluation_file(
         trial_lines = f_trl.readlines()
     fname_list = []
     score_list = []
-    cut_length = 96000
+    cut_length = 64600
     
     for batch_x, utt_id in tqdm(data_loader):
         if batch_x.shape[-1] < cut_length:
@@ -421,7 +435,7 @@ def train_epoch(
             optimizer=None,
             config=config,
             device=device,
-            cut_length=96000,
+            cut_length=64600,
             selected_transform=selected_transform,
             augmentations_on_cpu=None
         )
@@ -462,7 +476,7 @@ if __name__ == "__main__":
         dest="output_dir",
         type=str,
         help="output directory for results",
-        default="./k_exp_result",
+        default="./exp_result",
     )
     parser.add_argument("--seed",
                         type=int,
