@@ -1,5 +1,7 @@
-# Define Model (XLSR-ORIG)
+# Define Model (Dual-branch)
 # by HH
+# "Spoofing Speech Detection by Modeling Local Spectro-Temporal and Long-term Dependency, INTERSPEECH 2024"
+
 import random
 import numpy as np
 from typing import Union
@@ -100,7 +102,7 @@ class SERe2blocks(nn.Module):
                 nn.Conv2d(self.width, self.width, 3, padding=1, bias=False),
                 nn.BatchNorm2d(self.width),
                 nn.ReLU(inplace=True)
-            ) for _ in range(scale - 1)
+            ) for _ in range(scale)
         ])
 
         # Last 1x1 conv: conv_channels → input_dim 
@@ -114,11 +116,11 @@ class SERe2blocks(nn.Module):
         out = self.conv1(x)
         out = self.bn1(out)
 
-        # Res2Net's 3x3 conv
+        # Res2Net-style 3x3 conv: every split passes through a 3x3 conv
         spl = torch.chunk(out, self.scale, dim=1)
-        y = [spl[0]]
+        y = [self.conv3[0](spl[0])]
         for i in range(1, self.scale):
-            yi = self.conv3[i-1](spl[i] + y[i-1])
+            yi = self.conv3[i](spl[i] + y[i-1])
             y.append(yi)
 
         out = torch.cat(y, dim=1)
@@ -164,9 +166,8 @@ class BLDL(nn.Module):
         """
         B, T, F, C = x.shape
         x_flat = x.reshape(B, T, F * C)  # (B, T, 512)
-        bilstm_out = self.bilstm(x_flat)  # (B, T, hidden*2)
-        
-        out = bilstm_out + x_flat   # (B, T, 512)
+        out = self.bilstm(x_flat)        # (B, T, hidden*2) = (B, T, 512)
+
         out = out.permute(0, 2, 1)  # (B, 512, T)
         out = self.gap(out)         # (B, 512, 1)
         out = out.squeeze(-1)       # (B, 512)
