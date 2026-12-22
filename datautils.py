@@ -7,6 +7,7 @@ import os
 import random
 import librosa 
 import timestretch
+import subprocess
 import json
 import numpy as np
 import soundfile as sf
@@ -437,6 +438,16 @@ class AudioTrainDataset(Dataset):
         y = self.labels[key]
         return x_inp, y
 
+def read_audio(path):
+    try:
+        X, _ = sf.read(path)
+    except Exception:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+                             capture_output=True, check=True).stdout
+        X = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+    return X
+
+
 class AudioTestDataset(Dataset):
     def __init__(self, list_IDs, base_dir, cut=64600):
         self.list_IDs = list_IDs
@@ -448,7 +459,7 @@ class AudioTestDataset(Dataset):
 
     def __getitem__(self, index):
         key = self.list_IDs[index]
-        X, _ = sf.read(str(self.base_dir / f"{key}.flac"))
+        X = read_audio(str(self.base_dir / f"{key}.flac"))
 
         if X.shape[-1] < self.cut:
             X = np.tile(X, int(self.cut / X.shape[-1]) + 1)[:self.cut]
@@ -458,8 +469,9 @@ class AudioTestDataset(Dataset):
         x_inp = Tensor(X)
         return x_inp, key
 #-----------------------------------------------------------------------------------------------
-def genSpoof_list(dir_meta, is_train=False, is_eval=False):
-
+# Train, Dev = ASVspoof 2019 LA, Eval = ASVspoof 2021 LA/DF
+# datautils.py - only fix gen_Spoof_21_list
+def gen_Spoof_21_list(dir_meta, is_train=False, is_eval=False):
     d_meta = {}
     file_list = []
     with open(dir_meta, "r") as f:
@@ -468,31 +480,32 @@ def genSpoof_list(dir_meta, is_train=False, is_eval=False):
     if is_train:
         for line in l_meta:
             parts = line.strip().split()
-            if len(parts) < 10:
+            if len(parts) < 5:
                 print(f"Incorrect line: {line}")
                 continue
             key = parts[1]
-            label = parts[8]
+            label = parts[4]
             file_list.append(key)
             d_meta[key] = 1 if label == "bonafide" else 0
         return d_meta, file_list
-    
+
     elif is_eval:
         for line in l_meta:
             parts = line.strip().split()
-            if len(parts) < 10:
-                print(f"Incorrect line: {line}")
+            if not parts:
                 continue
-            key = parts[1]
+            key = parts[1] if len(parts) >= 2 else parts[0]   # 21LA 8열: 2번째 열 / 1열 trl: 그대로
             file_list.append(key)
         return file_list
-        
-    else:
+
+
+    else:  # dev
         for line in l_meta:
             parts = line.strip().split()
-            if len(parts) < 10:
+            if len(parts) < 5:
                 print(f"Incorrect line: {line}")
                 continue
             key = parts[1]
+            label = parts[4]
             file_list.append(key)
         return file_list
