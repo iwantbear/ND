@@ -63,9 +63,10 @@ def gen_Spoof_21_list(dir_meta, is_train=False, is_eval=False):
 
     elif is_eval:
         for line in l_meta:
-            key = line.strip()      
-            if not key:              
+            parts = line.strip().split()
+            if not parts:
                 continue
+            key = parts[1] if len(parts) > 1 else parts[0]   # subset.txt: 2번째 열 / trl.txt: ID만 있는 경우
             file_list.append(key)
         return file_list
 
