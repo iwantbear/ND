@@ -20,7 +20,7 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from torchcontrib.optim import SWA
 
-from datautils import AudioTrainDataset, AudioTestDataset, gen_Spoof_21_list, AddWhiteNoise, VolumeChange, AddFade, WaveTimeStretch, PitchShift, CodecApply, AddEnvironmentalNoise, ResampleAugmentation, AddEchoes, TimeShift, TimeMask, FreqMask, AddZeroPadding
+from datautils import AudioTrainDataset, AudioTestDataset, genSpoof_list, AddWhiteNoise, VolumeChange, AddFade, WaveTimeStretch, PitchShift, CodecApply, AddEnvironmentalNoise, ResampleAugmentation, AddEchoes, TimeShift, TimeMask, FreqMask, AddZeroPadding
 from s_model import ConvLayers, SELayer, SERe2blocks, BiLSTM, BLDL, GraphAttentionLayer, STJGAT, Permute, AudioModel, SincConv_fast, GatingRe2blocks, WNN, FusionModel
 
 from evaluation.calculate_metrics import calculate_minDCF_EER_CLLR
@@ -60,12 +60,14 @@ def main(args: argparse.Namespace) -> None:
     # define database related paths
     output_dir = Path(args.output_dir)
     database_path = Path(config["database_path"])
-    dev_trial_path  = database_path / "ASVspoof2019_LA_cm_protocols/ASVspoof2019.LA.cm.dev.trl.txt"
-    eval_trial_path = Path("/home/han/Workspace/AST4F/dataset/ASVspoof2021_LA/keys/LA/CM/ASVspoof2021.LA.cm.eval.subset.txt")
-    
+    dev_trial_path = (database_path /
+                      "ASVspoof5.dev.track_1.tsv")
+    eval_trial_path = (database_path / 
+                       "ASVspoof5.eval.track_1.tsv")
+
     # define model related paths   
     selected_manipulation_key, selected_transform = augmentation(config)
-    model_tag = "21LA_{}_42".format(selected_manipulation_key)
+    model_tag = "WavLM(V_1_F)_{}_64600_DWT42".format(selected_manipulation_key)
     if args.comment:
         model_tag = model_tag + "_{}".format(args.comment)
     model_tag = output_dir / model_tag
@@ -78,7 +80,7 @@ def main(args: argparse.Namespace) -> None:
     # set device
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(device)
-    
+
     # Configurations
     gpu = 0  # GPU id to use
     torch.cuda.set_device(gpu)
@@ -123,19 +125,19 @@ def main(args: argparse.Namespace) -> None:
     # Training
     for epoch in range(config["num_epochs"]):
         print("training epoch {:03d}".format(epoch))
-        
+
         running_loss = train_epoch(trn_loader, model, optimizer, device,
                                    scheduler, config)
-        
+
         score_file = metric_path / f"dev_score_{epoch}.txt"
         produce_evaluation_file(dev_loader, model, device, score_file, dev_trial_path)
         dev_dcf, dev_eer, dev_cllr = calculate_minDCF_EER_CLLR(
             cm_scores_file=score_file,
             output_file=metric_path/"dev_DCF_EER_{}epo.txt".format(epoch),
             printout=False)
-        print("DONE.\nLoss:{:.5f}, dev_eer: {:.6f}, dev_dcf:{:.5f}, dev_cllr:{:.5f}".format(
+        print("DONE.\nLoss:{:.5f}, dev_eer: {:.3f}, dev_dcf:{:.5f}, dev_cllr:{:.5f}".format(
             running_loss, dev_eer, dev_dcf, dev_cllr))
-        
+
         writer.add_scalar("loss", running_loss, epoch)
         writer.add_scalar("dev_eer", dev_eer, epoch)
         writer.add_scalar("dev_dcf", dev_dcf, epoch)
@@ -171,16 +173,23 @@ def get_loader(
         config: dict) -> List[torch.utils.data.DataLoader]:
     """Make PyTorch DataLoaders for train / developement"""
 
-    audio_trn_database_path  = database_path / "ASVspoof2019_LA_train/flac/"
-    audio_dev_database_path  = database_path / "ASVspoof2019_LA_dev/flac/"
-    audio_eval_database_path = Path("/home/han/Workspace/AST4F/dataset/ASVspoof2021_LA/ASVspoof2021_LA_eval/flac/")
-    trn_list_path   = database_path / "ASVspoof2019_LA_cm_protocols/ASVspoof2019.LA.cm.train.trn.txt"
-    dev_trial_path  = database_path / "ASVspoof2019_LA_cm_protocols/ASVspoof2019.LA.cm.dev.trl.txt"
-    eval_trial_path = Path("/home/han/Workspace/AST4F/dataset/ASVspoof2021_LA/keys/LA/CM/ASVspoof2021.LA.cm.eval.subset.txt")
+    audio_trn_database_path = database_path / "flac_T/"
+    audio_dev_database_path = database_path / "flac_D/"
+    audio_eval_database_path = database_path / "flac_E_eval/"
+    trn_list_path = (database_path /
+                     "ASVspoof5.train.tsv")
+    dev_trial_path = (database_path /
+                      "ASVspoof5.dev.track_1.tsv")
+    eval_trial_path = (database_path / 
+                       "ASVspoof5.eval.track_1.tsv")
     cut = 64600
     #---------------------------------------------------------------------------------------------------------------------------
     # train
-    d_label_trn, file_train = gen_Spoof_21_list(dir_meta=trn_list_path, is_train=True, is_eval=False)
+    d_label_trn, file_train = genSpoof_list(
+    dir_meta=trn_list_path,
+    is_train=True,
+    is_eval=False
+    )
     print("no. train files:", len(file_train))
 
     train_set = AudioTrainDataset(
@@ -205,7 +214,11 @@ def get_loader(
     )
     #---------------------------------------------------------------------------------------------------------------------------
     # validate
-    file_dev  = gen_Spoof_21_list(dir_meta=dev_trial_path,  is_train=False, is_eval=False)
+    file_dev = genSpoof_list(
+        dir_meta=dev_trial_path,
+        is_train=False,
+        is_eval=False
+    )
     print("no. dev files:", len(file_dev))
 
     dev_set = AudioTestDataset(
@@ -224,7 +237,11 @@ def get_loader(
     )
     #---------------------------------------------------------------------------------------------------------------------------
     # evaluation
-    file_eval = gen_Spoof_21_list(dir_meta=eval_trial_path, is_train=False, is_eval=True)
+    file_eval = genSpoof_list(
+        dir_meta=eval_trial_path,
+        is_train=False,
+        is_eval=True
+    )
     print("no. eval files:", len(file_eval))
 
     eval_set = AudioTestDataset(
@@ -241,7 +258,7 @@ def get_loader(
         pin_memory=True,
         num_workers=8
     )
-    
+
     return trn_loader, dev_loader, eval_loader
 #---------------------------------------------------------------------------------------------------------------------------------
 # augmentation
@@ -303,10 +320,10 @@ def preprocessing(
     y: torch.Tensor,
     model, encoder, criterion, optimizer, device, cut_length, config, selected_transform=None, augmentations_on_cpu=None, args=None):
     selected_manipulation_key, selected_transform = augmentation(config)
-    
+
     X_audio = X_audio.squeeze(1).to(device)
     labels = y.to(device)
-    
+
     if is_train:
         if augmentations_on_cpu is not None:
             X_audio = augmentations_on_cpu(X_audio)
@@ -352,17 +369,17 @@ def produce_evaluation_file(
     fname_list = []
     score_list = []
     cut_length = 64600
-    
+
     for X_audio, utt_id in tqdm(data_loader):
         X_audio = X_audio.to(device)
-        
+
         with torch.no_grad():
             out_stj, out_bldl, out_lfreq, out_hfreq = model(X_audio)
             scores_stj = out_stj[:, 1]
             scores_bldl = out_bldl[:, 1]
             scores_lfreq = out_lfreq[:, 1]
             scores_hfreq = out_hfreq[:, 1]
-            
+
             fused_scores = 0.4 * scores_stj + 0.5 * scores_bldl + 0.06 * scores_lfreq + 0.04 * scores_hfreq
             batch_score = fused_scores.data.cpu().numpy().ravel()
         # add outputs
@@ -370,12 +387,9 @@ def produce_evaluation_file(
         score_list.extend(batch_score.tolist())
 
     #assert len(trial_lines) == len(fname_list) == len(score_list)
-    assert len(trial_lines) == len(fname_list) == len(score_list)
     with open(save_path, "w") as fh:
         for fn, sco, trl in zip(fname_list, score_list, trial_lines):
-            parts = trl.strip().split()
-            spk_id, utt_id = parts[0], parts[1]
-            key = parts[5] if len(parts) >= 8 else parts[4]   # 21LA: 6번째 열 / 19LA: 5번째 열
+            spk_id, utt_id, _, _, _, _, _, src, key, _ = trl.strip().split()
             assert fn == utt_id
             fh.write("{} {} {} {}\n".format(spk_id, utt_id, sco, key))
     print("Scores saved to {}".format(save_path))
@@ -475,4 +489,3 @@ if __name__ == "__main__":
                         type=str,
                         default=None,
                         help="directory to the model weight file (can be also given in the config file)")
-    main(parser.parse_args())
