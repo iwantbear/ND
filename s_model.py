@@ -697,3 +697,31 @@ class FusionModel(nn.Module):
         out_high = self.high_branch(high_freq)
 
         return out_stj, out_bldl, out_low, out_high
+    
+# TGAT+BLDL (Ablation: AST4F w/o Frequency Branches)
+class TimeFusionModel(nn.Module):
+    def __init__(self, device):
+        super().__init__()
+        self.wavlm_model = WavLMModel.from_pretrained("microsoft/wavlm-large").to(device)
+
+        # Layer Weighted Sum
+        num_layers = 25  # 1 CNN output + 24 Transformer layers
+        self.layer_weights = nn.Parameter(torch.ones(num_layers) / num_layers)
+
+        self.time_model = AudioModel().to(device)
+
+        for param in self.wavlm_model.parameters():
+            param.requires_grad = False
+
+    def forward(self, audio_input):
+        wavlm_out = self.wavlm_model(audio_input, output_hidden_states=True)
+        hidden_states = wavlm_out.hidden_states  # tuple of (num_layers, B, T, 1024)
+
+        # Learnable weighted sum
+        stacked = torch.stack(hidden_states, dim=0)  # (25, B, T, 1024)
+        weights = F.softmax(self.layer_weights, dim=0).to(stacked.device)  # (25,)
+        wavlm_features = torch.sum(stacked * weights.view(-1, 1, 1, 1), dim=0)  # (B, T, 1024)
+
+        out_stj, out_bldl = self.time_model(wavlm_features)
+
+        return out_stj, out_bldl
