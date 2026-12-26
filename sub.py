@@ -489,3 +489,4 @@ if __name__ == "__main__":
                         type=str,
                         default=None,
                         help="directory to the model weight file (can be also given in the config file)")
+    main(parser.parse_args())
